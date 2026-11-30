@@ -3,6 +3,18 @@
 VRMキャラクターがデスクトップに住むマスコットアプリです（Windows / Electron + three-vrm）。
 自分のVRMモデルを置くだけで、歩いたり座ったり、クリックに反応したりします。
 
+## Supported by Tripo
+
+<a href="https://studio.tripo3d.ai/home?invite_code=WYAMQL&utm_source=X&utm_medium=kol&utm_campaign=kol_foxy"><img src="docs/tripo_logo.png" alt="Tripo" width="260"></a>
+
+このアプリの紹介に使っているキャラクターの3Dモデルは、[Tripo](https://studio.tripo3d.ai/home?invite_code=WYAMQL&utm_source=X&utm_medium=kol&utm_campaign=kol_foxy) で制作しました。
+画像やテキストから3Dモデルを作れるサービスです。
+
+**[Tripo を試す（招待リンク）](https://studio.tripo3d.ai/home?invite_code=WYAMQL&utm_source=X&utm_medium=kol&utm_campaign=kol_foxy)**
+
+※ Tripo とのコラボレーション（PR）です。上のリンクは招待リンクです。
+※ Tripo のロゴは Tripo の商標で、このリポジトリのMITライセンスの対象には含まれません。
+
 ## 動かし方
 
 1. [Node.js](https://nodejs.org/) を入れる
