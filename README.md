@@ -12,7 +12,7 @@ VRMキャラクターがデスクトップに住むマスコットアプリで�
 
 **[Tripo を試す（招待リンク）](https://studio.tripo3d.ai/home?invite_code=WYAMQL&utm_source=X&utm_medium=kol&utm_campaign=kol_foxy)**
 
-招待リンクから登録すると、次の特典があります（2026年12月時点。内容は変わることがあります）。
+招待リンクから登録すると、次の特典があります。
 
 - 新規登録ユーザー：招待特典として500クレジットを追加獲得
 - Pro / Maxプラン：初月60% OFF
