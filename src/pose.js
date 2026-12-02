@@ -9,7 +9,7 @@
 // .vrma を再生している間は options.only で一部の動きだけを選び、再生中のポーズの上に足す
 // (着地のしゃがみ込みや、ぶら下がった脚の揺れのように、その場の状況で決まる動き)。
 
-export const WALK_SPEED = 0.7; // m/s
+export const WALK_SPEED = 0.56; // m/s (歩きモーションの歩幅で、無理のない歩調になる速さ)
 export const WALK_SWING = 0.3; // 歩きの脚の振り幅 (rad)
 export const STRETCH_SECONDS = 3.4;
 export const WAVE_SECONDS = 1.9;
@@ -61,6 +61,15 @@ export function applyPose(vrm, m, { isV0, hipsHeight, hipsRest }, options = {}) 
     add('spine', -breath * 0.006, 0, 0);
     add('chest', breath * 0.018, 0, 0);
     add('upperChest', breath * 0.012, 0, 0);
+  }
+
+  // ---- 呼吸だけ: .vrma を再生している間も、胸と肩がゆっくり動き続ける (止まって見える時間をなくす) ----
+  if (only && only.has('breath')) {
+    const b = breath + 0.25 * Math.sin(t * 0.37 + 1.3); // 少しだけ不ぞろいにする
+    pair('Shoulder', 0, 0, b * 0.008);
+    add('spine', -b * 0.005, 0, 0);
+    add('chest', b * 0.014, 0, 0);
+    add('upperChest', b * 0.01, 0, 0);
   }
 
   // ---- 1. 待機: ゆっくり左右の足に体重を移す (腰が流れ、肩が逆に傾き、浮いた側のひざがゆるむ) ----

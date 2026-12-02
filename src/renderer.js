@@ -226,6 +226,52 @@ async function loadModel() {
   }
 }
 
+// 歩きモーションの「接地している足が後ろへ送られる速さ」(m/秒) を測る。その場歩きのモーションが前提。
+// これが実際の移動の速さと合っていないと、足が地面をすべって見える。
+let walkClipSpeed = 0;
+function measureWalkSpeed(clip) {
+  try {
+    const sampler = (boneName) => {
+      const node = vrm.humanoid.getNormalizedBoneNode(boneName);
+      const track = node && clip.tracks.find((tr) => tr.name === `${node.name}.quaternion`);
+      return track ? track.createInterpolant() : null;
+    };
+    const offset = (boneName) => vrm.humanoid.getNormalizedBoneNode(boneName)?.position.clone() ?? new THREE.Vector3();
+    const hipsQ = sampler('hips');
+    const legs = ['left', 'right'].map((side) => ({
+      upper: sampler(`${side}UpperLeg`), lower: sampler(`${side}LowerLeg`),
+      o1: offset(`${side}UpperLeg`), o2: offset(`${side}LowerLeg`), o3: offset(`${side}Foot`),
+    }));
+    if (!hipsQ || legs.some((l) => !l.upper || !l.lower)) return 0;
+    const steps = 96;
+    const quat = (interp, t) => new THREE.Quaternion().fromArray(interp.evaluate(t));
+    const feet = [];
+    for (let i = 0; i <= steps; i++) {
+      const t = (clip.duration * i) / steps;
+      const qh = quat(hipsQ, t);
+      feet.push(legs.map((l) => {
+        const qu = quat(l.upper, t);
+        const ql = quat(l.lower, t);
+        const p = l.o3.clone().applyQuaternion(ql).add(l.o2).applyQuaternion(qu).add(l.o1).applyQuaternion(qh);
+        return p;
+      }));
+    }
+    // 各時刻で低いほうの足を「接地している足」とみなし、その足の水平の速さを集める
+    const speeds = [];
+    const dt = clip.duration / steps;
+    for (let i = 1; i <= steps; i++) {
+      const k = feet[i][0].y <= feet[i][1].y ? 0 : 1;
+      if ((feet[i - 1][0].y <= feet[i - 1][1].y ? 0 : 1) !== k) continue; // 踏みかえの瞬間は使わない
+      speeds.push(Math.hypot(feet[i][k].x - feet[i - 1][k].x, feet[i][k].z - feet[i - 1][k].z) / dt);
+    }
+    if (speeds.length < 8) return 0;
+    speeds.sort((a, b) => a - b);
+    return speeds[Math.floor(speeds.length / 2)]; // 真ん中の値 (はずれ値に引っぱられない)
+  } catch {
+    return 0;
+  }
+}
+
 async function loadMotions() {
   mixer = new THREE.AnimationMixer(vrm.scene);
   for (const key of Object.keys(actions)) delete actions[key];
@@ -242,6 +288,7 @@ async function loadMotions() {
         action.clampWhenFinished = true;
       }
       actions[motion.name] = action;
+      if (motion.name === 'walk') walkClipSpeed = measureWalkSpeed(action.getClip());
     } catch (err) {
       console.warn(`モーション ${motion.name} を読み込めませんでした`, err);
     }
@@ -699,14 +746,21 @@ function step(now) {
     if (currentAction) {
       // 歩きモーションは、足の運びが移動の速さと合うように再生速度を合わせる
       if (currentName === 'walk') {
-        const cycle = (2 * 2 * hipsHeight * Math.sin(WALK_SWING)) / WALK_SPEED;
-        currentAction.timeScale = (currentAction.getClip().duration / cycle) * clamp((m.walk - 0.35) / 0.65, 0, 1);
+        const speedScale = clamp((m.walk - 0.35) / 0.65, 0, 1);
+        if (walkClipSpeed > 0.05) {
+          // モーションの中で足が地面を送る速さを測ってあるので、ウィンドウの移動と同じ速さになるよう合わせる (足がすべらない)
+          currentAction.timeScale = (WALK_SPEED / walkClipSpeed) * speedScale;
+        } else {
+          const cycle = (2 * 2 * hipsHeight * Math.sin(WALK_SWING)) / WALK_SPEED;
+          currentAction.timeScale = (currentAction.getClip().duration / cycle) * speedScale;
+        }
       }
       // 胸・首・頭はモーションに含まれない場合があるので、毎フレーム戻してから再生する
       for (const name of ['chest', 'neck', 'head']) bone(name)?.rotation.set(0, 0, 0);
       mixer.update(dt);
       // その場の状況で決まる動きだけ、再生中のポーズの上に足す
       const only = new Set(['crouch']);
+      if (!dragging && !falling) only.add('breath');
       if (m.drag > 0.01) only.add('swing');
       if (currentName !== 'react' && m.waveT >= 0 && !dragging && !falling) only.add('wave');
       if (currentName !== 'pat' && m.pat > 0.01 && !dragging && !falling) only.add('pat');
