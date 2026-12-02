@@ -47,6 +47,7 @@ contextBridge.exposeInMainWorld('mate', {
   onPreviewExpression: on('preview-expression'),
   onTalk: on('talk'),
   onDemo: on('demo'),
+  onPeek: on('peek'),
   sayText: (text) => ipcRenderer.send('say-text', text),
   onButton: on('button'),
   clickMissed: () => ipcRenderer.send('click-missed'),

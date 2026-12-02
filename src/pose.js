@@ -221,6 +221,31 @@ export function applyPose(vrm, m, { isV0, hipsHeight, hipsRest }, options = {}) 
     pair('Foot', 0.3 * lift, 0, 0);
   }
 
+  // ---- のぞき見: 画面の端から上半身を出す。体ごと傾いている(描画側)ので、ここでは背中をさらに曲げ、
+  //      顔を起こし、端に近い側の手を端にかける。左端(peekSide=-1)の形で書き、右端は左右を入れ替える ----
+  if (use('peek')) {
+    const k = m.peek;
+    const s = m.peekSide; // -1 = 左端
+    const near = s < 0 ? right : left; // 端に近い側の腕 (左端なら、キャラの右腕)
+    const far = s < 0 ? left : right;
+    const sway = Math.sin(t * 0.9) * 0.02;
+    // 背中を内側へ少し曲げ、胸と顔を画面の中のほうへ向ける
+    add('spine', 0, -s * 0.08 * k, s * 0.06 * k);
+    add('chest', 0, -s * 0.06 * k, s * (0.05 + sway) * k);
+    add('upperChest', 0, 0, s * 0.03 * k);
+    // 首と頭は逆へ起こして、顔がほぼ水平になるようにする (少しだけかしげたまま)
+    add('neck', -0.08 * k, -s * 0.03 * k, -s * 0.16 * k);
+    add('head', -0.16 * k, -s * 0.06 * k, -s * (0.3 + sway) * k);
+    // 端に近い側の手: ひじを曲げて、胸の高さで体の横へ出す (端をつかむ)
+    near('Shoulder', 0, 0, 0.08 * k);
+    near('UpperArm', -0.25 * k, 0, 0.3 * k);
+    near('LowerArm', 0, 0.28 * k, 2.1 * k);
+    near('Hand', 0, 0, 0.2 * k);
+    far('UpperArm', -0.08 * k, 0, 0.1 * k);
+    if (s < 0) curlRight += 0.25 * k;
+    else curlLeft += 0.25 * k;
+  }
+
   // ---- 4. 手を振る: 右腕を上げ、ひじから先を振る。手首は少し遅れてついてくる ----
   if (use('wave')) {
     const swing = Math.sin(wu * 12.5);

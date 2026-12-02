@@ -46,6 +46,11 @@ let config = {
 // platform: いま乗っているウィンドウ { key, dx } (null = タスクバーの上の地面)
 let buttonState = { left: false, right: false };
 const motion = { mode: 'rest', offX: 0, offY: 0, x: 0, vx: 0, y: 0, vy: 0, last: 0, platform: null };
+// 画面の左右の端にドラッグして離すと、端から上半身をのぞかせる (のぞき見)。数値は身長(ピクセル)に対する割合
+const PEEK_ZONE = 0.2; // 足元がこれより端に近い所で離すと、のぞき見になる
+const PEEK_FEET_OUT = 0.22; // のぞいている間、足元を画面の外へ出す量 (体を傾けるので、腰から上が画面に入る)
+const PEEK_HIDE = 0.5; // 引っ込む時に、さらに外へ下がる量
+let peek = null; // { side: -1(左端) | 1(右端), edge: 端のx, y, out: 0(のぞいている)〜1(隠れている), target, until }
 let modelExpressions = []; // いまのモデルが持っている表情の名前 (描画側から届く)
 const head = { x: 0.5, y: 0.1 }; // 頭のてっぺんの位置 (ウィンドウの幅・高さに対する割合。描画側から届く)
 
@@ -202,6 +207,57 @@ function findFloor(b, feetY) {
   return best;
 }
 
+// 離した場所が「外側の端」(その先に別の画面が無い端) の近くなら、どちらの端かを返す
+function peekSideAt(b) {
+  const display = screen.getDisplayNearestPoint(centerOf(b));
+  const d = display.bounds;
+  const feetX = b.x + b.width / 2;
+  const zone = config.heightPx * PEEK_ZONE;
+  const midY = b.y + b.height / 2;
+  const beyond = (x) => screen.getAllDisplays().some((o) => o.id !== display.id && x >= o.bounds.x && x < o.bounds.x + o.bounds.width && midY >= o.bounds.y && midY < o.bounds.y + o.bounds.height);
+  if (feetX < d.x + zone && !beyond(d.x - 20)) return { side: -1, edge: d.x, display };
+  if (feetX > d.x + d.width - zone && !beyond(d.x + d.width + 20)) return { side: 1, edge: d.x + d.width, display };
+  return null;
+}
+
+function startPeek(found, b) {
+  const d = found.display.bounds;
+  // 高さは離した所のまま。ただし頭が画面の上に、足元が画面の下に出すぎないようにする
+  const y = Math.max(d.y - b.height * 0.1, Math.min(b.y, d.y + d.height - b.height));
+  peek = { side: found.side, edge: found.edge, y, out: 1, target: 0, until: Date.now() + (process.env.MATE_TEST_PEEK_DUCK ? 6000 : 9000 + Math.random() * 7000) };
+  motion.mode = 'peek';
+  motion.platform = null;
+  motion.last = Date.now();
+  sendMate('peek', { side: found.side });
+}
+
+function leavePeek() {
+  if (!peek) return;
+  peek = null;
+  sendMate('peek', { side: 0 });
+}
+
+// のぞき見の間のウィンドウ位置。ときどき引っ込んで、また顔を出す
+function stepPeek(b, dt, cursor) {
+  const now = Date.now();
+  const near = !process.env.MATE_TEST_PEEK_DUCK && cursor.x >= b.x && cursor.x <= b.x + b.width && cursor.y >= b.y && cursor.y <= b.y + b.height; // (開発用の指定がある時は、カーソルを無視して引っ込む)
+  if (now > peek.until) {
+    if (peek.target === 0 && !near) {
+      peek.target = 1; // 引っ込む (カーソルが近くにある間は、つかめるように出たままでいる)
+      peek.until = now + 1200 + Math.random() * 1800;
+    } else {
+      peek.target = 0;
+      peek.until = now + 8000 + Math.random() * 9000;
+    }
+  }
+  const rate = peek.target === 1 ? 7 : 3; // 引っ込むのは速く、出てくるのはそろりと
+  peek.out += (peek.target - peek.out) * (1 - Math.exp(-rate * dt));
+  const off = config.heightPx * (PEEK_FEET_OUT + PEEK_HIDE * peek.out);
+  const feetX = peek.edge + peek.side * off;
+  mateWin.setPosition(px(feetX - b.width / 2), px(peek.y));
+  if (process.env.MATE_TEST_PEEK_DUCK && Math.random() < 0.05) log(`[peek] out=${peek.out.toFixed(2)} target=${peek.target} x=${mateWin.getPosition()[0]}`); // 開発用
+}
+
 function settleOn(b, floor) {
   mateWin.setPosition(b.x, px(floor.top - b.height));
   motion.platform = floor.key ? { key: floor.key, dx: b.x - floor.rect.x } : null;
@@ -305,12 +361,16 @@ function tick() {
     } else if (motion.mode === 'walk') {
       motion.last = now;
       stepWalk(b, dt);
+    } else if (motion.mode === 'peek' && peek) {
+      motion.last = now;
+      stepPeek(b, dt, cursor);
     } else if (motion.platform) {
       followPlatform(b);
     }
   } catch (err) {
     // 位置の計算に失敗した時は、その場で止めてやり直す (ここで止まるとクリックの判定まで止まってしまう)
     logOnce('tick-move', '移動の失敗:', err);
+    leavePeek();
     motion.mode = 'rest';
     motion.platform = null;
     motion.x = b.x;
@@ -821,6 +881,7 @@ function handleDroppedFile(file) {
 function resetPosition() {
   if (!mateWin) return;
   const pos = homePosition();
+  leavePeek();
   motion.mode = 'rest';
   motion.platform = null;
   mateWin.setPosition(pos.x, pos.y);
@@ -892,6 +953,7 @@ ipcMain.on('drag-start', () => {
   if (!mateWin) return;
   const cursor = screen.getCursorScreenPoint();
   const [x, y] = mateWin.getPosition();
+  leavePeek();
   motion.mode = 'drag';
   motion.platform = null;
   motion.offX = cursor.x - x;
@@ -901,6 +963,11 @@ ipcMain.on('drag-start', () => {
 ipcMain.on('drag-end', () => {
   if (motion.mode !== 'drag') return;
   motion.mode = 'rest';
+  const found = mateWin ? peekSideAt(mateWin.getBounds()) : null;
+  if (found) {
+    startPeek(found, mateWin.getBounds());
+    return;
+  }
   if (config.landing === 'fall') startFall();
   else rememberPosition();
 });
@@ -1079,6 +1146,12 @@ if (!app.requestSingleInstanceLock()) {
       setTimeout(() => {
         if (process.env.MATE_TEST_POSE) sendMate('preview', { name: process.env.MATE_TEST_POSE, seconds: 9999 });
         if (process.env.MATE_TEST_SLEEP) setSleeping(true);
+        if (process.env.MATE_TEST_PEEK) {
+          // 開発用: 左(left)か右(right)の端でのぞき見をさせる
+          const d = screen.getPrimaryDisplay();
+          const side = process.env.MATE_TEST_PEEK === 'right' ? 1 : -1;
+          startPeek({ side, edge: side < 0 ? d.bounds.x : d.bounds.x + d.bounds.width, display: d }, mateWin.getBounds());
+        }
         if (process.env.MATE_TEST_DEMO) sendMate('demo', { from: Number(process.env.MATE_TEST_DEMO) || 0 }); // 開発用: 何番目の動きから始めるか
         if (process.env.MATE_TEST_TAB) settingsWin.webContents.executeJavaScript(`document.querySelector('[data-tab="${process.env.MATE_TEST_TAB}"]').click()`);
         if (process.env.MATE_TEST_DROP_FROM) {

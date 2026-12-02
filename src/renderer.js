@@ -90,6 +90,8 @@ const dragFrom = { x: 0, y: 0 };
 const winPrev = { x: window.screenX, y: window.screenY };
 let winVx = 0; // ウィンドウの横移動の速さ (m/s)
 let tilt = 0;
+let peeking = 0; // 画面の端からのぞいている: -1 = 左端 / 1 = 右端 / 0 = していない
+const PEEK_TILT = 0.36; // のぞく時に体を画面の内側へ倒す角度
 let hopY = 0;
 let hopV = 0;
 let hopPrep = 0; // 跳ねる前に沈み込む残り時間
@@ -141,6 +143,8 @@ const m = {
   crouch: 0, // しゃがみ込み (着地・跳ねる前)
   hopLift: 0, // 跳ねている高さに応じた腕の上がり
   tilt: 0,
+  peek: 0, // のぞき見の度合い (0〜1)
+  peekSide: -1, // -1 = 画面の左端から / 1 = 右端から
 };
 
 const toArrayBuffer = (u8) => u8.buffer.slice(u8.byteOffset, u8.byteOffset + u8.byteLength);
@@ -354,6 +358,12 @@ function updateBehavior(dt) {
     if (behavior !== 'idle') setBehavior('idle', rand(4, 8));
     return;
   }
+  if (peeking) {
+    // 端からのぞいている間は、歩いたり座ったりしない。クリックなどへの反応が終わったら立ち姿へ戻る
+    behaviorTimer -= dt;
+    if (behavior !== 'idle' && (!isOneShot(behavior) || behaviorTimer <= 0)) setBehavior('idle', 999);
+    return;
+  }
   if (asleep) {
     if (behavior !== 'sit') setBehavior('sit', 5);
     return;
@@ -394,6 +404,8 @@ function motionName() {
 function updateMotionState(dt) {
   m.time = time;
   m.tilt = tilt;
+  m.peek = approach(m.peek, peeking ? 1 : 0, 5, dt);
+  if (peeking) m.peekSide = peeking;
   // お試し再生の間は、ふだんのふるまいの代わりにその動きを見せる
   const mode = preview ? preview.name : behavior;
   const held = dragging || mode === 'drag';
@@ -608,7 +620,8 @@ function updateBody(dt) {
   winVx += (vx - winVx) * 0.3;
 
   const hang = grab.y > modelHeight / 2 ? -1 : 1;
-  tilt = approach(tilt, dragging ? clamp(hang * winVx * 0.1, -0.45, 0.45) : 0, 8, dt);
+  // のぞき見の間は、足元を軸に体を画面の内側へ倒す (左端なら右へ = 負の向き)
+  tilt = approach(tilt, dragging ? clamp(hang * winVx * 0.1, -0.45, 0.45) : peeking * PEEK_TILT, dragging ? 8 : 5, dt);
 
   // ぶら下がった脚は振り子として揺らす (動かした勢いで振れて、少しずつ収まる)
   const accel = dragging ? (winVx - prevVx) / Math.max(dt, 1e-3) : 0;
@@ -761,6 +774,7 @@ function step(now) {
       // その場の状況で決まる動きだけ、再生中のポーズの上に足す
       const only = new Set(['crouch']);
       if (!dragging && !falling) only.add('breath');
+      if (m.peek > 0.01 && !dragging) only.add('peek');
       if (m.drag > 0.01) only.add('swing');
       if (currentName !== 'react' && m.waveT >= 0 && !dragging && !falling) only.add('wave');
       if (currentName !== 'pat' && m.pat > 0.01 && !dragging && !falling) only.add('pat');
@@ -913,6 +927,16 @@ function updateDemo(dt) {
     nextDemoStep();
   }
 }
+mate.onPeek(({ side }) => {
+  peeking = side;
+  if (side) {
+    if (demo) stopDemo();
+    falling = false;
+    setBehavior('idle', 999);
+  } else if (behavior === 'idle') {
+    behaviorTimer = rand(3, 6);
+  }
+});
 mate.onDemo((data) => (demo ? stopDemo() : startDemo(data?.from ?? 0)));
 
 // ウィンドウに届いた本物のクリックを覚えておく
