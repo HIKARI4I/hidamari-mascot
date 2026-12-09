@@ -246,6 +246,109 @@ export function applyPose(vrm, m, { isV0, hipsHeight, hipsRest }, options = {}) 
     else curlLeft += 0.25 * k;
   }
 
+  // ---- 下の端からのぞく: 頭と目だけ出す。両手を顔の横まで上げて端にかけ、少し上目づかいにする ----
+  if (use('peekBottom')) {
+    const k = m.peekBottom;
+    pair('Shoulder', 0, 0, 0.1 * k);
+    pair('UpperArm', -0.6 * k, 0, 0.95 * k);
+    pair('LowerArm', 0, 0.28 * k, 1.9 * k);
+    pair('Hand', 0, 0, -0.2 * k);
+    add('neck', -0.08 * k, 0, 0);
+    add('head', (-0.16 + Math.sin(t * 0.8) * 0.02) * k, 0, Math.sin(t * 0.5) * 0.05 * k);
+    curlLeft += 0.35 * k;
+    curlRight += 0.35 * k;
+  }
+
+  // ---- 上の端から逆さにぶら下がる: 両腕は重力でだらんと下がる (逆さなので、体から見ると頭の上へ) ----
+  if (use('hangTop')) {
+    const k = m.hangTop;
+    const sway = Math.sin(t * 1.3 + 0.6) * 0.06;
+    pair('Shoulder', 0, 0, 0.25 * k);
+    left('UpperArm', 0, 0, (2.55 + sway) * k);
+    right('UpperArm', 0, 0, (2.55 - sway) * k);
+    pair('LowerArm', 0, 0.28 * k, 0.35 * k);
+    pair('Hand', 0, 0, 0.12 * k);
+    add('spine', 0.05 * k, 0, 0);
+    add('head', -0.1 * k, 0, 0);
+    curlLeft -= 0.1 * k;
+    curlRight -= 0.1 * k;
+  }
+
+  // ---- 手をつかまれた: その腕は真上へ伸び、体はぶら下がる。反対の腕と脚はじたばたして、少しずつ落ち着く ----
+  if (use('grabArm')) {
+    const k = m.grabArm;
+    const near = m.grabSide > 0 ? left : right;
+    const far = m.grabSide > 0 ? right : left;
+    const flail = 0.25 + 0.75 * Math.exp(-m.grabAge * 1.2);
+    near('Shoulder', 0, 0, 0.35 * k);
+    near('UpperArm', 0, 0, 2.7 * k);
+    near('LowerArm', 0, 0.22 * k, 0.1 * k);
+    near('Hand', 0, 0, 0.1 * k);
+    far('UpperArm', Math.sin(t * 6.1) * 0.25 * flail * k, 0, (0.2 + 0.25 * flail) * k);
+    add('spine', 0, 0, m.grabSide * 0.07 * k);
+    add('chest', 0, 0, m.grabSide * 0.05 * k);
+    add('head', 0.05 * k, 0, -m.grabSide * 0.12 * k);
+    if (m.grabSide > 0) curlLeft += 0.5 * k;
+    else curlRight += 0.5 * k;
+  }
+
+  // ---- 足をつかまれた: 逆さ吊り。つかまれた脚は伸び、もう片方はひざを曲げる。両手でスカートを押さえる ----
+  if (use('grabLeg')) {
+    const k = m.grabLeg;
+    const far = m.grabSide > 0 ? 'right' : 'left';
+    const flail = 0.2 + 0.8 * Math.exp(-m.grabAge * 1.1);
+    add(`${far}UpperLeg`, (-0.75 + Math.sin(t * 5.5) * 0.25 * flail) * k, 0, 0);
+    add(`${far}LowerLeg`, (1.15 + Math.sin(t * 5.5 + 1) * 0.25 * flail) * k, 0, 0);
+    pair('UpperArm', -0.12 * k, 0, -0.05 * k);
+    pair('LowerArm', 0, -0.35 * k, 0);
+    add('spine', -0.06 * k, 0, 0);
+    add('head', -0.12 * k, 0, 0);
+    curlLeft += 0.3 * k;
+    curlRight += 0.3 * k;
+  }
+
+  // ---- ほっぺをなでられた: 肩をすくめて、顔を少しそむける ----
+  if (use('shy')) {
+    const k = m.shy;
+    pair('Shoulder', 0, 0, 0.1 * k);
+    add('neck', 0.05 * k, 0.08 * k, 0.05 * k);
+    add('head', 0.08 * k, 0.16 * k, (0.1 + Math.sin(t * 2.2) * 0.03) * k);
+    add('spine', 0, 0.04 * k, 0);
+  }
+
+  // ---- おなかをなでられた: くすぐったくて、体をよじる ----
+  if (use('tickle')) {
+    const k = m.tickle;
+    const w = Math.sin(t * 13);
+    add('spine', 0.06 * k, w * 0.07 * k, w * 0.05 * k);
+    add('chest', 0, -w * 0.05 * k, -w * 0.04 * k);
+    add('head', 0.04 * k, 0, Math.sin(t * 13 + 1) * 0.06 * k);
+    pair('Shoulder', 0, 0, (0.08 + 0.03 * w) * k);
+    pair('UpperArm', -0.1 * k, 0, 0.1 * k);
+    pair('LowerArm', 0, -0.5 * k, 0);
+  }
+
+  // ---- 胸をなでられた: ぷいっと顔をそむけて、体を引く ----
+  if (use('huff')) {
+    const k = m.huff;
+    add('spine', -0.04 * k, -0.08 * k, 0);
+    add('neck', 0, -0.14 * k, 0);
+    add('head', -0.06 * k, -0.3 * k, -0.06 * k);
+    pair('Shoulder', 0, 0, 0.06 * k);
+    pair('UpperArm', -0.15 * k, 0, 0.05 * k);
+    pair('LowerArm', 0, -0.7 * k, 0);
+  }
+
+  // ---- 目を回した: 頭がぐるぐる回り、体がふらつく ----
+  if (use('dizzy')) {
+    const k = m.dizzy;
+    add('head', Math.sin(t * 4.5) * 0.14 * k, 0, Math.cos(t * 4.5) * 0.16 * k);
+    add('neck', Math.sin(t * 4.5) * 0.05 * k, 0, Math.cos(t * 4.5) * 0.06 * k);
+    add('spine', Math.sin(t * 2.2) * 0.04 * k, 0, Math.sin(t * 2.2 + 0.8) * 0.08 * k);
+    add('chest', 0, 0, Math.sin(t * 2.2 + 1.6) * 0.04 * k);
+    pair('UpperArm', 0, 0, 0.12 * k);
+  }
+
   // ---- 4. 手を振る: 右腕を上げ、ひじから先を振る。手首は少し遅れてついてくる ----
   if (use('wave')) {
     const swing = Math.sin(wu * 12.5);

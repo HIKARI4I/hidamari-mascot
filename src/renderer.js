@@ -90,7 +90,19 @@ const dragFrom = { x: 0, y: 0 };
 const winPrev = { x: window.screenX, y: window.screenY };
 let winVx = 0; // ウィンドウの横移動の速さ (m/s)
 let tilt = 0;
-let peeking = 0; // 画面の端からのぞいている: -1 = 左端 / 1 = 右端 / 0 = していない
+let peeking = 0; // 画面の左右の端からのぞいている: -1 = 左端 / 1 = 右端 / 0 = していない
+let peekEdge = null; // のぞいている端: 'left' | 'right' | 'top' | 'bottom' | null
+let grabPart = 'body'; // つかまれた場所: 'head' | 'body' | 'armL' | 'armR' | 'legL' | 'legR'
+let flip = 0; // 逆さの度合い (0〜1)。足をつかまれた時と、上の端からぶら下がる時
+let flipTop = 0; // 上の端からぶら下がる度合い (足元をウィンドウの上端へ移す)
+const pin = { x: 0, y: 0 }; // つかまれた手がカーソルに付いてくるよう、体全体をずらす量 (m)
+let swingTurns = []; // 振り回された時の、向きが変わった時刻
+let swingSign = 0;
+let dizzy = 0; // 目を回している残り秒数
+const rub = { face: 0, belly: 0, chest: 0, hand: 0, leg: 0 }; // 場所ごとの、なでられ続けている秒数
+const rubCool = { chest: 0, leg: 0 };
+const reactFace = { name: null, weight: 0, until: 0 }; // さわられた時などに、しばらく出す表情
+let testMouse = null; // 開発用: カーソルがウィンドウのこの位置 (m) にあることにする
 const PEEK_TILT = 0.36; // のぞく時に体を画面の内側へ倒す角度
 let hopY = 0;
 let hopV = 0;
@@ -143,7 +155,15 @@ const m = {
   crouch: 0, // しゃがみ込み (着地・跳ねる前)
   hopLift: 0, // 跳ねている高さに応じた腕の上がり
   tilt: 0,
-  peek: 0, // のぞき見の度合い (0〜1)
+  huffT: -1, // むくれ始めてからの秒数 (-1 = していない)
+  peek: 0, // 左右の端からのぞき見の度合い (0〜1)
+  peekBottom: 0, // 下の端から頭だけ出している度合い
+  flip: 0, // 逆さの度合い
+  hangTop: 0, // 上の端からぶら下がっている度合い
+  grabArm: 0, // 手をつかまれて、ぶら下がっている度合い
+  grabSide: 1, // つかまれた側: 1 = 左 / -1 = 右
+  grabLeg: 0, // 足をつかまれて、逆さになっている度合い
+  shy: 0, tickle: 0, huff: 0, dizzy: 0, // ほっぺ・おなか・胸をなでられた時、目を回した時
   peekSide: -1, // -1 = 画面の左端から / 1 = 右端から
 };
 
@@ -358,7 +378,7 @@ function updateBehavior(dt) {
     if (behavior !== 'idle') setBehavior('idle', rand(4, 8));
     return;
   }
-  if (peeking) {
+  if (peekEdge) {
     // 端からのぞいている間は、歩いたり座ったりしない。クリックなどへの反応が終わったら立ち姿へ戻る
     behaviorTimer -= dt;
     if (behavior !== 'idle' && (!isOneShot(behavior) || behaviorTimer <= 0)) setBehavior('idle', 999);
@@ -406,6 +426,21 @@ function updateMotionState(dt) {
   m.tilt = tilt;
   m.peek = approach(m.peek, peeking ? 1 : 0, 5, dt);
   if (peeking) m.peekSide = peeking;
+  m.peekBottom = approach(m.peekBottom, peekEdge === 'bottom' && !dragging ? 1 : 0, 5, dt);
+  m.flip = flip;
+  m.hangTop = flipTop;
+  const armGrab = dragging && grabPart.startsWith('arm');
+  if (armGrab) m.grabSide = grabPart === 'armL' ? 1 : -1;
+  if (dragging && grabPart.startsWith('leg')) m.grabSide = grabPart === 'legL' ? 1 : -1;
+  m.grabArm = approach(m.grabArm, armGrab ? 1 : 0, armGrab ? 12 : 7, dt);
+  m.grabLeg = approach(m.grabLeg, dragging && grabPart.startsWith('leg') ? 1 : 0, 8, dt);
+  m.dizzy = approach(m.dizzy, dizzy > 0 && !dragging && !falling ? 1 : 0, 4, dt);
+  // つかまれた場所で表情を変える
+  if (dragging && m.grabAge > 0.25) {
+    if (grabPart.startsWith('leg')) showFace(['fear', 'cry', 'surprisedO'], 0.3);
+    else if (grabPart.startsWith('arm')) showFace(['worried', 'puzzled', 'sad'], 0.3);
+    else if (grabPart === 'head' && m.grabAge > 1.2) showFace(['squeeze', 'holdTears', 'sad'], 0.3);
+  }
   // お試し再生の間は、ふだんのふるまいの代わりにその動きを見せる
   const mode = preview ? preview.name : behavior;
   const held = dragging || mode === 'drag';
@@ -448,13 +483,34 @@ function updateMotionState(dt) {
   m.crouch = approach(m.crouch, crouchTarget, crouchTarget > m.crouch ? 22 : 7, dt);
   m.hopLift = approach(m.hopLift, clamp(hopY * 7, 0, 1), 14, dt);
 
-  // なでる: カーソルが頭の上で動いている間
+  // なでる: カーソルが体の上で動いている間。場所で反応が変わる
+  //   頭 = うっとり / ほっぺ = 照れる / おなか = くすぐったがる / 胸 = むくれる / 手 = にっこり / 足 = びっくりして跳ねる
   patHold = Math.max(0, patHold - dt);
-  const headNode = bone('head');
-  if (headNode && overCharacter && !dragging && cursorSpeed > 60) {
-    const headY = headNode.getWorldPosition(new THREE.Vector3()).y;
-    if (mouse.my > headY - 0.05) patHold = 0.6;
+  const rubbing = overCharacter && !dragging && !falling && !peekEdge && cursorSpeed > 60 ? partAt().zone : null;
+  if (rubbing === 'head') patHold = 0.6;
+  for (const key of Object.keys(rub)) rub[key] = key === rubbing ? rub[key] + dt : Math.max(0, rub[key] - dt * 2);
+  for (const key of Object.keys(rubCool)) rubCool[key] = Math.max(0, rubCool[key] - dt);
+  if (rub.face > 0.35) showFace(['shy', 'smile', 'relaxed'], 0.9);
+  if (rub.belly > 0.35) showFace(['joy', 'grin', 'happy'], 0.7);
+  if (rub.hand > 0.3) showFace(['smile', 'happy'], 0.8);
+  if (rub.chest > 0.45 && rubCool.chest <= 0) {
+    rubCool.chest = 7;
+    m.huffT = 0;
+    showFace(['puff', 'annoyed', 'angry'], 2.4);
+    mate.sayText('もう…！');
   }
+  if (rub.leg > 0.4 && rubCool.leg <= 0 && behavior !== 'sit') {
+    rubCool.leg = 3;
+    showFace(['surprisedO', 'surprised'], 0.9);
+    hopPrep = 0.14;
+  }
+  if (m.huffT >= 0) {
+    m.huffT += dt;
+    if (m.huffT > 2.4) m.huffT = -1;
+  }
+  m.shy = approach(m.shy, rub.face > 0.35 ? 1 : 0, 6, dt);
+  m.tickle = approach(m.tickle, rub.belly > 0.35 ? 1 : 0, 7, dt);
+  m.huff = approach(m.huff, m.huffT >= 0 ? 1 : 0, 6, dt);
   m.pat = approach(m.pat, patHold > 0 || mode === 'pat' ? 1 : 0, 5, dt);
 
   // 出来事をメイン側に知らせる (たまにしゃべる)
@@ -506,7 +562,7 @@ function followCursor(dt) {
   const headNode = bone('head');
   if (!headNode) return;
   const pos = headNode.getWorldPosition(new THREE.Vector3());
-  const busy = Math.max(m.walk, m.pat, m.stretchT >= 0 ? 1 : 0);
+  const busy = Math.max(m.walk, m.pat, m.stretchT >= 0 ? 1 : 0, flip, m.dizzy); // 逆さの間と目を回している間は、カーソルを追わない
   const follow = settings.lookAtCursor && mouse.known && busy < 0.3;
   const dx = follow ? mouse.mx - pos.x : 0;
   const dy = follow ? mouse.my - pos.y : 0;
@@ -527,6 +583,16 @@ function followCursor(dt) {
   lookTarget.position.set(pos.x + dx, pos.y + dy, 3);
 }
 
+// 表情をしばらく出す。候補のうち、モデルが持っている最初のものを使う
+function showFace(candidates, seconds) {
+  const em = vrm?.expressionManager;
+  const name = em ? candidates.find((n) => em.getExpression(n)) : null;
+  if (!name) return;
+  if (reactFace.name && reactFace.name !== name) em.setValue(reactFace.name, 0);
+  reactFace.name = name;
+  reactFace.until = performance.now() + seconds * 1000;
+}
+
 function updateFace(dt, face) {
   const em = vrm.expressionManager;
   if (!em) return;
@@ -543,10 +609,19 @@ function updateFace(dt, face) {
   happyTimer = Math.max(0, happyTimer - dt);
   const happyBase = Math.min(1, happyTimer * 4);
   // 仕草に合わせた表情 (その表情を持つモデルだけ)
-  const actDef = currentAction ? ACTION_FACE[currentName] : null;
-  const actName = actDef ? actDef[0].find((name) => em.getExpression(name)) : null;
+  reactFace.weight = approach(reactFace.weight, performance.now() < reactFace.until ? 1 : 0, 9, dt);
+  if (reactFace.name && reactFace.weight < 0.01 && performance.now() >= reactFace.until) {
+    em.setValue(reactFace.name, 0);
+    reactFace.name = null;
+  }
+  const reacting = reactFace.name ? reactFace.weight : 0;
+  const actDef = currentAction && !reactFace.name ? ACTION_FACE[currentName] : null;
+  let actName = actDef ? actDef[0].find((name) => em.getExpression(name)) : null;
   let actWeight = 0;
-  if (actName) {
+  if (reactFace.name) {
+    actName = reactFace.name; // さわられた時の表情は、仕草の表情より優先する
+    actWeight = reactFace.weight;
+  } else if (actName) {
     const k = currentAction.time / currentAction.getClip().duration;
     const ramp = Math.min(0.08, 0.15 / currentAction.getClip().duration); // 出入りは長くても0.15秒
     actWeight = clamp(Math.min((k - actDef[1]) / ramp, (actDef[2] - k) / ramp), 0, 1);
@@ -578,11 +653,11 @@ function updateFace(dt, face) {
   shownAction = moodName && !['happy', 'surprised', 'relaxed', 'yawn', 'blink'].includes(moodName) ? moodName : null;
   if (shownAction) em.setValue(shownAction, moodWeight);
   const moodEyes = moodName && EYE_FACES.has(moodName) ? moodWeight : 0;
-  const happy = Math.max(happyBase, actFace('happy'));
-  const surprised = happy > 0 ? 0 : Math.max(face.surprised, actFace('surprised'));
+  const happy = Math.max(happyBase * (1 - reacting), actFace('happy'));
+  const surprised = happy > 0 ? 0 : Math.max(face.surprised * (1 - reacting), actFace('surprised'));
   em.setValue('happy', happy);
   em.setValue('surprised', surprised);
-  em.setValue('relaxed', happy > 0 || surprised > 0.3 ? 0 : Math.max(m.pat, actFace('relaxed'))); // なでられている間のうっとり顔
+  em.setValue('relaxed', happy > 0 || surprised > 0.3 ? 0 : Math.max(m.pat * (1 - reacting), actFace('relaxed'))); // なでられている間のうっとり顔
   // 伸びの間は、あくびの表情があればあくびをする (なければ目を閉じるだけ)
   const canYawn = Boolean(em.getExpression('yawn'));
   const yawn = canYawn && happy === 0 ? Math.max(face.yawn ?? 0, actFace('yawn')) : 0;
@@ -619,9 +694,37 @@ function updateBody(dt) {
   const prevVx = winVx;
   winVx += (vx - winVx) * 0.3;
 
-  const hang = grab.y > modelHeight / 2 ? -1 : 1;
-  // のぞき見の間は、足元を軸に体を画面の内側へ倒す (左端なら右へ = 負の向き)
-  tilt = approach(tilt, dragging ? clamp(hang * winVx * 0.1, -0.45, 0.45) : peeking * PEEK_TILT, dragging ? 8 : 5, dt);
+  const legGrab = dragging && grabPart.startsWith('leg');
+  const armGrab = dragging && grabPart.startsWith('arm');
+  const topHang = peekEdge === 'top' && !dragging;
+  // 足をつかまれた時と、上の端からぶら下がる時は、体を逆さにする (つかんだ点 / 足元が軸)
+  flip = approach(flip, legGrab || topHang ? 1 : 0, legGrab ? 7 : 5, dt);
+  flipTop = approach(flipTop, topHang ? 1 : 0, 5, dt);
+  // 手や足をつかまれている間は、カーソルの今の位置を軸にする (ウィンドウがカーソルに対してずれても付いてくる)
+  const cur = testMouse ?? (mouse.known ? { x: mouse.mx, y: mouse.my } : null);
+  if ((legGrab || armGrab) && cur) {
+    grab.px = cur.x;
+    grab.py = cur.y;
+  }
+  const hang = grab.y > modelHeight / 2 || flip > 0.5 ? -1 : 1;
+  // のぞき見の間は、足元を軸に体を画面の内側へ倒す (左端なら右へ = 負の向き)。ぶら下がっている間は、ゆっくり揺れる
+  const restTilt = topHang ? Math.sin(time * 1.3) * 0.07 : peeking * PEEK_TILT;
+  tilt = approach(tilt, dragging ? clamp(hang * winVx * 0.1, -0.45, 0.45) : restTilt, dragging ? 8 : 5, dt);
+
+  // 振り回されると目を回す: 速く動かしながら向きを何度も変えた回数を数える
+  if (dragging && Math.abs(winVx) > 1.4) {
+    const sign = Math.sign(winVx);
+    if (swingSign && sign !== swingSign) swingTurns.push(performance.now());
+    swingSign = sign;
+  }
+  swingTurns = swingTurns.filter((at) => performance.now() - at < 2600);
+  if (dragging && swingTurns.length >= 6 && dizzy <= 0) {
+    dizzy = 4.5;
+    swingTurns = [];
+    mate.sayText('め、目がまわる〜…');
+  }
+  if (!dragging) dizzy = Math.max(0, dizzy - dt);
+  if (dizzy > 0) showFace(['squeeze', 'fedUp', 'worried', 'sad'], 0.3);
 
   // ぶら下がった脚は振り子として揺らす (動かした勢いで振れて、少しずつ収まる)
   const accel = dragging ? (winVx - prevVx) / Math.max(dt, 1e-3) : 0;
@@ -645,16 +748,85 @@ function updateBody(dt) {
   }
 
   // つかんだ点が画面上の同じ場所に留まるように、傾きに合わせて足元の位置を決める
-  const cos = Math.cos(tilt);
-  const sin = Math.sin(tilt);
-  rig.position.x = grab.px - (grab.x * cos - grab.y * sin);
-  rig.position.y = grab.py - (grab.x * sin + grab.y * cos) + hopY;
+  const rot = tilt + Math.PI * flip;
+  const cos = Math.cos(rot);
+  const sin = Math.sin(rot);
+  rig.position.x = grab.px - (grab.x * cos - grab.y * sin) + pin.x;
+  rig.position.y = grab.py - (grab.x * sin + grab.y * cos) + hopY + pin.y;
+  rig.position.y += flipTop * (camera.top - 0.02); // 上の端からぶら下がる時は、足元をウィンドウの上端に置く
   if (settings.landing === 'float' && !dragging) rig.position.y += 0.02 + Math.sin(time * 1.5) * 0.015; // ふわふわ浮く
   rig.rotation.y = faceYaw + viewYaw * (1 - clamp(m.walk, 0, 1)); // 歩く時は進む方向を向く
   rig.rotation.x = viewPitch;
   // 大きく見下ろす・見上げる時は、体が下にはみ出さないよう体の中心を軸にする (少しの傾きなら足元はほぼ動かない)
   rig.position.y += modelHeight * 0.5 * (1 - Math.cos(viewPitch));
-  rig.rotation.z = tilt;
+  rig.rotation.z = rot;
+}
+
+// 手をつかまれている間は、その手がカーソルの位置に来るように体全体をずらす
+// (腕を上げるポーズで手の位置が変わるので、姿勢が決まった後に合わせる)
+const _pinAt = new THREE.Vector3();
+function updatePin(dt) {
+  const cur = testMouse ?? (mouse.known ? { x: mouse.mx, y: mouse.my } : null);
+  const node = dragging && grabPart.startsWith('arm') && cur ? bone(grabPart === 'armL' ? 'leftHand' : 'rightHand') : null;
+  if (node) {
+    rig.updateMatrixWorld(true);
+    node.getWorldPosition(_pinAt);
+    const k = 1 - Math.exp(-16 * dt);
+    const dx = (cur.x - _pinAt.x) * k;
+    const dy = (cur.y - _pinAt.y) * k;
+    pin.x += dx;
+    pin.y += dy;
+    rig.position.x += dx;
+    rig.position.y += dy;
+  } else {
+    pin.x = approach(pin.x, 0, 8, dt);
+    pin.y = approach(pin.y, 0, 8, dt);
+  }
+}
+
+// 逆さの間はスカートが重力でめくれないように、スカートの揺れものだけ固くして重力を切る
+let skirtStiff = false;
+function updateSkirt() {
+  const want = flip > 0.25;
+  if (want === skirtStiff) return;
+  skirtStiff = want;
+  for (const joint of vrm.springBoneManager?.joints ?? []) {
+    if (!/skirt/i.test(joint.bone?.name ?? '')) continue;
+    const st = joint.settings;
+    if (st._rest === undefined) st._rest = { stiffness: st.stiffness, gravityPower: st.gravityPower };
+    st.stiffness = want ? st._rest.stiffness * 6 + 2 : st._rest.stiffness;
+    st.gravityPower = want ? 0 : st._rest.gravityPower;
+  }
+}
+
+// カーソルが体のどこにあるかを返す (いちばん近い骨の区間で決める)
+function partAt() {
+  let best = -1;
+  let bestScore = Infinity;
+  let along = 0;
+  HIT_SEGMENTS.forEach(([from, to, radius], index) => {
+    if (!boneScreen(from, _hitA) || !boneScreen(to, _hitB)) return;
+    if (from === 'head') _hitA.y -= 0.09 * ppm;
+    const dx = _hitB.x - _hitA.x;
+    const dy = _hitB.y - _hitA.y;
+    const t = clamp(((mouse.x - _hitA.x) * dx + (mouse.y - _hitA.y) * dy) / Math.max(dx * dx + dy * dy, 1e-6), 0, 1);
+    const score = Math.hypot(mouse.x - (_hitA.x + dx * t), mouse.y - (_hitA.y + dy * t)) / (radius * ppm);
+    if (score < bestScore) {
+      bestScore = score;
+      best = index;
+      along = t;
+    }
+  });
+  // 区間の並び: 0 頭 / 1 胴 / 2,3 左腕 / 4,5 右腕 / 6,7 左脚 / 8,9 右脚
+  if (best === 0) return { grab: 'head', zone: along < 0.45 ? 'head' : 'face' };
+  if (best === 1) return { grab: 'body', zone: along < 0.42 ? 'chest' : 'belly' };
+  if (best === 3) return { grab: 'armL', zone: 'hand' };
+  if (best === 5) return { grab: 'armR', zone: 'hand' };
+  if (best === 2 || best === 4) return { grab: 'body', zone: 'hand' };
+  if (best === 7) return { grab: 'legL', zone: 'leg' };
+  if (best === 9) return { grab: 'legR', zone: 'leg' };
+  if (best === 6 || best === 8) return { grab: 'body', zone: 'leg' };
+  return { grab: 'body', zone: null };
 }
 
 // 着地: 落ちてきた勢いに応じてひざで受け止める
@@ -775,6 +947,14 @@ function step(now) {
       const only = new Set(['crouch']);
       if (!dragging && !falling) only.add('breath');
       if (m.peek > 0.01 && !dragging) only.add('peek');
+      if (m.peekBottom > 0.01) only.add('peekBottom');
+      if (m.hangTop > 0.01) only.add('hangTop');
+      if (m.grabArm > 0.01) only.add('grabArm');
+      if (m.grabLeg > 0.01) only.add('grabLeg');
+      if (m.shy > 0.01) only.add('shy');
+      if (m.tickle > 0.01) only.add('tickle');
+      if (m.huff > 0.01) only.add('huff');
+      if (m.dizzy > 0.01) only.add('dizzy');
       if (m.drag > 0.01) only.add('swing');
       if (currentName !== 'react' && m.waveT >= 0 && !dragging && !falling) only.add('wave');
       if (currentName !== 'pat' && m.pat > 0.01 && !dragging && !falling) only.add('pat');
@@ -786,7 +966,9 @@ function step(now) {
     }
     followCursor(dt);
     updateFace(dt, face);
+    updateSkirt();
     vrm.update(dt);
+    updatePin(dt);
     frameCount += 1;
     if (frameCount % 6 === 0) reportHead();
   }
@@ -927,15 +1109,35 @@ function updateDemo(dt) {
     nextDemoStep();
   }
 }
-mate.onPeek(({ side }) => {
+mate.onPeek(({ side, edge }) => {
   peeking = side;
-  if (side) {
+  peekEdge = edge ?? (side < 0 ? 'left' : side > 0 ? 'right' : null);
+  if (peekEdge) {
     if (demo) stopDemo();
     falling = false;
     setBehavior('idle', 999);
   } else if (behavior === 'idle') {
     behaviorTimer = rand(3, 6);
   }
+});
+// 開発用: つかまれた時・なでられた時の見た目を、実際の操作なしで出す
+mate.onTestGrab((what) => {
+  setTimeout(() => {
+    setBehavior('idle', 999); // 起動時のおじぎを止める
+    if (what.startsWith('arm') || what.startsWith('leg')) {
+      const name = { armL: 'leftHand', armR: 'rightHand', legL: 'leftFoot', legR: 'rightFoot' }[what];
+      const at = bone(name).getWorldPosition(new THREE.Vector3());
+      grab.x = at.x - rig.position.x;
+      grab.y = at.y - rig.position.y;
+      testMouse = { x: camera.right / 2, y: camera.top * 0.93 };
+      grabPart = what;
+      dragging = true;
+    } else if (what === 'dizzy') {
+      dizzy = 999;
+    } else {
+      setInterval(() => { rub[what === 'shy' ? 'face' : what === 'tickle' ? 'belly' : what === 'huff' ? 'chest' : what] = 1; }, 30);
+    }
+  }, 1500);
 });
 mate.onDemo((data) => (demo ? stopDemo() : startDemo(data?.from ?? 0)));
 
@@ -975,8 +1177,9 @@ window.addEventListener('mousedown', (e) => {
   const py = (window.innerHeight - e.clientY) / ppm;
   const dx = px - rig.position.x;
   const dy = py - rig.position.y;
-  const cos = Math.cos(-tilt);
-  const sin = Math.sin(-tilt);
+  const cos = Math.cos(-(tilt + Math.PI * flip));
+  const sin = Math.sin(-(tilt + Math.PI * flip));
+  grabPart = partAt().grab;
   grab.x = dx * cos - dy * sin;
   grab.y = dx * sin + dy * cos;
   grab.px = px;
@@ -989,6 +1192,9 @@ window.addEventListener('mousedown', (e) => {
   hopV = 0;
   hopPrep = 0;
   mate.dragStart();
+  // 手や足をつかんだ時は、体がカーソルの下にぶら下がる。体がウィンドウからはみ出さないよう、
+  // カーソルがウィンドウの上のほうに来る位置までウィンドウをずらしてもらう
+  if (grabPart !== 'head' && grabPart !== 'body') mate.dragAnchor({ x: window.innerWidth / 2, y: window.innerHeight * (grabPart.startsWith('arm') ? 0.13 : 0.07) });
 });
 
 window.addEventListener('mouseup', (e) => {
@@ -1019,7 +1225,7 @@ window.addEventListener('mouseup', (e) => {
       doAction('angry');
     } else if (behavior !== 'angry') {
       happyTimer = 1.8;
-      if (behavior === 'sit' || Math.random() < 0.5) m.waveT = 0;
+      if (behavior === 'sit' || peekEdge || Math.random() < 0.5) m.waveT = 0;
       else hopPrep = 0.14;
     }
     mate.event('click');
