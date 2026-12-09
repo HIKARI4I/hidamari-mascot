@@ -354,7 +354,8 @@ function tick() {
     // 開発用: カーソルがキャラの頭から見て指定の位置にあることにする (視線の確認)
     const [dx, dy] = process.env.MATE_TEST_CURSOR.split(',').map(Number);
     const mb = mateWin.getBounds();
-    cursor = { x: Math.round(mb.x + mb.width * head.x + dx), y: Math.round(mb.y + mb.height * head.y + dy) };
+    const wig = process.env.MATE_TEST_WIGGLE ? Math.sin(Date.now() / 60) * Number(process.env.MATE_TEST_WIGGLE) : 0; // なでる動きのまね
+    cursor = { x: Math.round(mb.x + mb.width * head.x + dx + wig), y: Math.round(mb.y + mb.height * head.y + dy) };
   }
   const now = Date.now();
   const dt = Math.min((now - motion.last) / 1000, 0.05);

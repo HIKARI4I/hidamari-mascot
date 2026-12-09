@@ -486,7 +486,9 @@ function updateMotionState(dt) {
   // なでる: カーソルが体の上で動いている間。場所で反応が変わる
   //   頭 = うっとり / ほっぺ = 照れる / おなか = くすぐったがる / 胸 = むくれる / 手 = にっこり / 足 = びっくりして跳ねる
   patHold = Math.max(0, patHold - dt);
-  const rubbing = overCharacter && !dragging && !falling && !peekEdge && cursorSpeed > 60 ? partAt().zone : null;
+  const settled = ['idle', 'sit'].includes(behavior) && !preview && !demo && m.walk < 0.05 && hopY === 0 && hopPrep <= 0; // 立っているか座っている時だけ
+  const zoneNow = overCharacter && !dragging && !falling && !peekEdge && cursorSpeed > 60 ? partAt().zone : null;
+  const rubbing = zoneNow === 'head' || settled ? zoneNow : null;
   if (rubbing === 'head') patHold = 0.6;
   for (const key of Object.keys(rub)) rub[key] = key === rubbing ? rub[key] + dt : Math.max(0, rub[key] - dt * 2);
   for (const key of Object.keys(rubCool)) rubCool[key] = Math.max(0, rubCool[key] - dt);
@@ -499,10 +501,11 @@ function updateMotionState(dt) {
     showFace(['puff', 'annoyed', 'angry'], 2.4);
     mate.sayText('もう…！');
   }
-  if (rub.leg > 0.4 && rubCool.leg <= 0 && behavior !== 'sit') {
+  if (rub.leg > 0.4 && rubCool.leg <= 0 && behavior !== 'sit') { // 座っている時は足をすくめない
     rubCool.leg = 3;
     showFace(['surprisedO', 'surprised'], 0.9);
-    hopPrep = 0.14;
+    landAmount = 0.22; // ひざを軽くすくめる (跳ねると、なでている手から逃げてしまう)
+    landHold = 0.18;
   }
   if (m.huffT >= 0) {
     m.huffT += dt;
@@ -663,7 +666,7 @@ function updateFace(dt, face) {
   const yawn = canYawn && happy === 0 ? Math.max(face.yawn ?? 0, actFace('yawn')) : 0;
   em.setValue('yawn', yawn);
   // しゃべっている間の口の開け閉め (ほかの表情で口が動いている間はしない)
-  const talking = performance.now() < talkUntil && yawn === 0 && surprised < 0.3;
+  const talking = performance.now() < talkUntil && yawn === 0 && surprised < 0.3 && !reactFace.name;
   em.setValue('aa', talking ? 0.2 + 0.45 * (0.5 + 0.5 * Math.sin(time * 15)) * (0.6 + 0.4 * Math.sin(time * 4.3)) : 0);
 
   // まばたき (表情で目の形が変わっている間は止める)
@@ -810,7 +813,9 @@ function partAt() {
     const dx = _hitB.x - _hitA.x;
     const dy = _hitB.y - _hitA.y;
     const t = clamp(((mouse.x - _hitA.x) * dx + (mouse.y - _hitA.y) * dy) / Math.max(dx * dx + dy * dy, 1e-6), 0, 1);
-    const score = Math.hypot(mouse.x - (_hitA.x + dx * t), mouse.y - (_hitA.y + dy * t)) / (radius * ppm);
+    let score = Math.hypot(mouse.x - (_hitA.x + dx * t), mouse.y - (_hitA.y + dy * t)) / (radius * ppm);
+    // 下ろした手は太ももの前に重なるので、手の上にカーソルがある時は手を優先する
+    if ((index === 3 || index === 5) && score < 1.15) score *= 0.4;
     if (score < bestScore) {
       bestScore = score;
       best = index;
@@ -819,13 +824,13 @@ function partAt() {
   });
   // 区間の並び: 0 頭 / 1 胴 / 2,3 左腕 / 4,5 右腕 / 6,7 左脚 / 8,9 右脚
   if (best === 0) return { grab: 'head', zone: along < 0.45 ? 'head' : 'face' };
-  if (best === 1) return { grab: 'body', zone: along < 0.42 ? 'chest' : 'belly' };
-  if (best === 3) return { grab: 'armL', zone: 'hand' };
-  if (best === 5) return { grab: 'armR', zone: 'hand' };
-  if (best === 2 || best === 4) return { grab: 'body', zone: 'hand' };
+  if (best === 1) return { grab: 'body', zone: along < 0.1 ? null : along < 0.4 ? 'chest' : along < 0.8 ? 'belly' : null };
+  if (best === 3) return { grab: 'armL', zone: along > 0.45 ? 'hand' : null };
+  if (best === 5) return { grab: 'armR', zone: along > 0.45 ? 'hand' : null };
+  if (best === 2 || best === 4) return { grab: 'body', zone: null };
   if (best === 7) return { grab: 'legL', zone: 'leg' };
   if (best === 9) return { grab: 'legR', zone: 'leg' };
-  if (best === 6 || best === 8) return { grab: 'body', zone: 'leg' };
+  if (best === 6 || best === 8) return { grab: 'body', zone: null };
   return { grab: 'body', zone: null };
 }
 
@@ -1124,7 +1129,7 @@ mate.onPeek(({ side, edge }) => {
 mate.onTestGrab((what) => {
   setTimeout(() => {
     setBehavior('idle', 999); // 起動時のおじぎを止める
-    if (what.startsWith('arm') || what.startsWith('leg')) {
+    if (/^(arm|leg)[LR]$/.test(what)) {
       const name = { armL: 'leftHand', armR: 'rightHand', legL: 'leftFoot', legR: 'rightFoot' }[what];
       const at = bone(name).getWorldPosition(new THREE.Vector3());
       grab.x = at.x - rig.position.x;

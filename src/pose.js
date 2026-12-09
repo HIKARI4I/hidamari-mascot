@@ -324,19 +324,16 @@ export function applyPose(vrm, m, { isV0, hipsHeight, hipsRest }, options = {}) 
     add('chest', 0, -w * 0.05 * k, -w * 0.04 * k);
     add('head', 0.04 * k, 0, Math.sin(t * 13 + 1) * 0.06 * k);
     pair('Shoulder', 0, 0, (0.08 + 0.03 * w) * k);
-    pair('UpperArm', -0.1 * k, 0, 0.1 * k);
-    pair('LowerArm', 0, -0.5 * k, 0);
+    pair('UpperArm', -0.06 * k, 0, 0.06 * k);
   }
 
   // ---- 胸をなでられた: ぷいっと顔をそむけて、体を引く ----
   if (use('huff')) {
     const k = m.huff;
-    add('spine', -0.04 * k, -0.08 * k, 0);
-    add('neck', 0, -0.14 * k, 0);
-    add('head', -0.06 * k, -0.3 * k, -0.06 * k);
-    pair('Shoulder', 0, 0, 0.06 * k);
-    pair('UpperArm', -0.15 * k, 0, 0.05 * k);
-    pair('LowerArm', 0, -0.7 * k, 0);
+    add('spine', -0.03 * k, -0.06 * k, 0);
+    add('neck', 0, -0.12 * k, 0);
+    add('head', -0.05 * k, -0.28 * k, -0.05 * k);
+    pair('Shoulder', 0, 0, 0.06 * k); // 腕は動かさない (ひねると形が崩れる)
   }
 
   // ---- 目を回した: 頭がぐるぐる回り、体がふらつく ----
