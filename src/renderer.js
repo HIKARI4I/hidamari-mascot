@@ -408,7 +408,8 @@ function updateBehavior(dt) {
 
 // いまの動きの名前 (.vrma のファイル名と対応)
 function motionName() {
-  if (dragging) return 'drag';
+  // 足をつかまれて逆さの間は、待機の姿勢を土台にして、逆さ用の腕と脚を重ねる (つかまれ用の腕の形だと、垂れ下がらない)
+  if (dragging) return grabPart.startsWith('leg') && actions.idle ? 'idle' : 'drag';
   if (falling) return 'fall';
   if (preview) return preview.name;
   // 座っている間の手振り・なでられは、座りモーションの上に重ねる (立ち上がらせない)
@@ -787,18 +788,22 @@ function updatePin(dt) {
   }
 }
 
-// 逆さの間はスカートが重力でめくれないように、スカートの揺れものだけ固くして重力を切る
-let skirtStiff = false;
+// 逆さの間は、髪とスカートが重力どおり地面のほうへ垂れるようにする。
+// ふだんは形を保つために固めで重力も弱いので、逆さの間だけやわらかくして重力を強める
+let hangingLoose = false;
 function updateSkirt() {
   const want = flip > 0.25;
-  if (want === skirtStiff) return;
-  skirtStiff = want;
+  if (want === hangingLoose) return;
+  hangingLoose = want;
   for (const joint of vrm.springBoneManager?.joints ?? []) {
-    if (!/skirt/i.test(joint.bone?.name ?? '')) continue;
+    const name = joint.bone?.name ?? '';
+    const hair = /bob|hair|tail|lock/i.test(name);
+    if (!hair && !/skirt/i.test(name)) continue;
     const st = joint.settings;
-    if (st._rest === undefined) st._rest = { stiffness: st.stiffness, gravityPower: st.gravityPower };
-    st.stiffness = want ? st._rest.stiffness * 6 + 2 : st._rest.stiffness;
-    st.gravityPower = want ? 0 : st._rest.gravityPower;
+    if (st._rest === undefined) st._rest = { stiffness: st.stiffness, gravityPower: st.gravityPower, dragForce: st.dragForce };
+    st.stiffness = want ? st._rest.stiffness * (hair ? 0.12 : 0.1) : st._rest.stiffness;
+    st.gravityPower = want ? (hair ? 1.3 : 1.1) : st._rest.gravityPower;
+    st.dragForce = want ? Math.min(st._rest.dragForce, 0.3) : st._rest.dragForce;
   }
 }
 
@@ -1134,7 +1139,7 @@ mate.onTestGrab((what) => {
       const at = bone(name).getWorldPosition(new THREE.Vector3());
       grab.x = at.x - rig.position.x;
       grab.y = at.y - rig.position.y;
-      testMouse = { x: camera.right / 2, y: camera.top * 0.93 };
+      testMouse = { x: camera.right / 2, y: what.startsWith('leg') ? camera.top - (grab.y + 0.12) - 14 / ppm : camera.top * 0.87 };
       grabPart = what;
       dragging = true;
     } else if (what === 'dizzy') {
@@ -1199,7 +1204,11 @@ window.addEventListener('mousedown', (e) => {
   mate.dragStart();
   // 手や足をつかんだ時は、体がカーソルの下にぶら下がる。体がウィンドウからはみ出さないよう、
   // カーソルがウィンドウの上のほうに来る位置までウィンドウをずらしてもらう
-  if (grabPart !== 'head' && grabPart !== 'body') mate.dragAnchor({ x: window.innerWidth / 2, y: window.innerHeight * (grabPart.startsWith('arm') ? 0.13 : 0.07) });
+  // 足の時は、つかんだ点より先 (足先) が上にはみ出さないだけの余白を取る
+  if (grabPart !== 'head' && grabPart !== 'body') {
+    const y = grabPart.startsWith('arm') ? window.innerHeight * 0.13 : (grab.y + 0.12) * ppm + 14;
+    mate.dragAnchor({ x: window.innerWidth / 2, y });
+  }
 });
 
 window.addEventListener('mouseup', (e) => {

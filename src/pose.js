@@ -292,19 +292,24 @@ export function applyPose(vrm, m, { isV0, hipsHeight, hipsRest }, options = {}) 
     else curlRight += 0.5 * k;
   }
 
-  // ---- 足をつかまれた: 逆さ吊り。つかまれた脚は伸び、もう片方はひざを曲げる。両手でスカートを押さえる ----
+  // ---- 足をつかまれた: 逆さ吊り。つかまれた脚は伸び、もう片方はひざを曲げる ----
   if (use('grabLeg')) {
     const k = m.grabLeg;
     const far = m.grabSide > 0 ? 'right' : 'left';
     const flail = 0.2 + 0.8 * Math.exp(-m.grabAge * 1.1);
     add(`${far}UpperLeg`, (-0.75 + Math.sin(t * 5.5) * 0.25 * flail) * k, 0, 0);
     add(`${far}LowerLeg`, (1.15 + Math.sin(t * 5.5 + 1) * 0.25 * flail) * k, 0, 0);
-    pair('UpperArm', -0.12 * k, 0, -0.05 * k);
-    pair('LowerArm', 0, -0.35 * k, 0);
-    add('spine', -0.06 * k, 0, 0);
-    add('head', -0.12 * k, 0, 0);
-    curlLeft += 0.3 * k;
-    curlRight += 0.3 * k;
+    // 両腕は重力でだらんと下がる (逆さなので、体から見ると頭の上へ)。最初はばたつく
+    const sway = Math.sin(t * 1.4 + 0.5) * 0.07;
+    pair('Shoulder', 0, 0, 0.25 * k);
+    left('UpperArm', Math.sin(t * 6) * 0.2 * flail * k, 0, (2.5 + sway) * k);
+    right('UpperArm', Math.sin(t * 6 + 2) * 0.2 * flail * k, 0, (2.5 - sway) * k);
+    pair('LowerArm', 0, 0.28 * k, 0.4 * k);
+    pair('Hand', 0, 0, 0.12 * k);
+    add('spine', 0.05 * k, 0, 0);
+    add('head', -0.1 * k, 0, 0);
+    curlLeft -= 0.1 * k;
+    curlRight -= 0.1 * k;
   }
 
   // ---- ほっぺをなでられた: 肩をすくめて、顔を少しそむける ----
