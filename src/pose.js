@@ -246,17 +246,12 @@ export function applyPose(vrm, m, { isV0, hipsHeight, hipsRest }, options = {}) 
     else curlLeft += 0.25 * k;
   }
 
-  // ---- 下の端からのぞく: 頭と目だけ出す。両手を顔の横まで上げて端にかけ、少し上目づかいにする ----
+  // ---- 下の端からのぞく: 頭と目だけ出す。少し上目づかいにする ----
   if (use('peekBottom')) {
+    // 両手を端にかける形は、手の位置を決めてから腕を解く必要があるので、描画側 (gripEdge) で作る。ここは首と頭だけ
     const k = m.peekBottom;
-    pair('Shoulder', 0, 0, 0.1 * k);
-    pair('UpperArm', -0.6 * k, 0, 0.95 * k);
-    pair('LowerArm', 0, 0.28 * k, 1.9 * k);
-    pair('Hand', 0, 0, -0.2 * k);
     add('neck', -0.08 * k, 0, 0);
     add('head', (-0.16 + Math.sin(t * 0.8) * 0.02) * k, 0, Math.sin(t * 0.5) * 0.05 * k);
-    curlLeft += 0.35 * k;
-    curlRight += 0.35 * k;
   }
 
   // ---- 上の端から逆さにぶら下がる: 両腕は重力でだらんと下がる (逆さなので、体から見ると頭の上へ) ----

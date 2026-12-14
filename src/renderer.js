@@ -792,6 +792,69 @@ function updateBody(dt) {
   rig.rotation.z = rot;
 }
 
+// 下の端からのぞく時: 両手で画面の端をつかむ。
+// 手を「端の線の上、顔の両わき」に置くと決めて、そこへ届くように肩とひじの角度を解く (ひじは下・外向き)。
+// 手首は線のすぐ下に置き、指を線の上へ出して手前へ曲げる。見えるのは線より上なので、端にかけた指だけがのぞく
+const PEEK_BOTTOM_LINE = 0.87; // 端の線の高さ (身長に対する割合)。メイン側の PEEK_BOTTOM_SHOW = 0.13 と対になる
+const _ik = { s: new THREE.Vector3(), e: new THREE.Vector3(), h: new THREE.Vector3(), t: new THREE.Vector3(), p: new THREE.Vector3(), a: new THREE.Vector3(), q: new THREE.Quaternion(), q2: new THREE.Quaternion(), q3: new THREE.Quaternion() };
+function turnBone(node, from, to) {
+  // node を、向き from が向き to に重なるように回す (どちらも世界座標での向き)
+  _ik.q.setFromUnitVectors(from.normalize(), to.normalize());
+  node.getWorldQuaternion(_ik.q2).premultiply(_ik.q);
+  node.parent.getWorldQuaternion(_ik.q3).invert();
+  node.quaternion.copy(_ik.q3.multiply(_ik.q2));
+  node.updateMatrixWorld(true);
+}
+function gripEdge(k) {
+  if (k < 0.01) return;
+  rig.updateMatrixWorld(true);
+  const lineY = modelHeight * PEEK_BOTTOM_LINE;
+  for (const [side, sx] of [['left', 1], ['right', -1]]) {
+    const upper = bone(`${side}UpperArm`);
+    const lower = bone(`${side}LowerArm`);
+    const hand = bone(`${side}Hand`);
+    if (!upper || !lower || !hand) continue;
+    const before = [upper.quaternion.clone(), lower.quaternion.clone(), hand.quaternion.clone()];
+    upper.getWorldPosition(_ik.s);
+    lower.getWorldPosition(_ik.e);
+    hand.getWorldPosition(_ik.h);
+    const l1 = _ik.s.distanceTo(_ik.e);
+    const l2 = _ik.e.distanceTo(_ik.h);
+    // 手首を置く場所: 線の少し下 (手の甲と指が線の上に出る)、顔の横、体より手前
+    rig.localToWorld(_ik.t.set(sx * 0.17, lineY - 0.03, 0.12));
+    rig.localToWorld(_ik.p.set(sx * 0.42, lineY - 0.45, 0.0)); // ひじの向く先
+    const reach = _ik.t.clone().sub(_ik.s);
+    const d = Math.min(reach.length(), (l1 + l2) * 0.999);
+    reach.normalize();
+    const pole = _ik.p.clone().sub(_ik.s);
+    pole.addScaledVector(reach, -pole.dot(reach)).normalize();
+    const cosA = clamp((l1 * l1 + d * d - l2 * l2) / (2 * l1 * d), -1, 1);
+    const elbow = _ik.s.clone().addScaledVector(reach, l1 * cosA).addScaledVector(pole, l1 * Math.sqrt(1 - cosA * cosA));
+    const wrist = _ik.s.clone().addScaledVector(reach, d);
+    turnBone(upper, _ik.e.clone().sub(_ik.s), elbow.clone().sub(_ik.s));
+    lower.getWorldPosition(_ik.e);
+    hand.getWorldPosition(_ik.h);
+    turnBone(lower, _ik.h.clone().sub(_ik.e), wrist.clone().sub(_ik.e));
+    // 手の向き: 手首は線のすぐ下。指は線の上へ出て手前へ倒れ、先を曲げて端に引っかける (手のひらは端の面に当たる向き)
+    const want = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -0.95)
+      .multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), -sx * Math.PI / 2));
+    rig.getWorldQuaternion(_ik.q2).multiply(want);
+    hand.parent.getWorldQuaternion(_ik.q3).invert();
+    hand.quaternion.copy(_ik.q3.multiply(_ik.q2));
+    // のぞき見に入る・出る時は、元の腕の形となめらかにつなぐ
+    upper.quaternion.copy(before[0].slerp(upper.quaternion, k));
+    lower.quaternion.copy(before[1].slerp(lower.quaternion, k));
+    hand.quaternion.copy(before[2].slerp(hand.quaternion, k));
+    // 指を曲げて端にかける
+    for (const finger of ['Index', 'Middle', 'Ring', 'Little']) {
+      for (const [part, amount] of [['Proximal', 0.45], ['Intermediate', 1.15], ['Distal', 0.6]]) {
+        const node = bone(`${side}${finger}${part}`);
+        if (node) node.rotation.z += -sx * amount * k;
+      }
+    }
+  }
+}
+
 // 手をつかまれている間は、その手がカーソルの位置に来るように体全体をずらす
 // (腕を上げるポーズで手の位置が変わるので、姿勢が決まった後に合わせる)
 const _pinAt = new THREE.Vector3();
@@ -1002,6 +1065,7 @@ function step(now) {
     }
     followCursor(dt);
     updateFace(dt, face);
+    gripEdge(m.peekBottom);
     updateSkirt();
     vrm.update(dt);
     updatePin(dt);
