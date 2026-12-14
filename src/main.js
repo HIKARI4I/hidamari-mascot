@@ -49,7 +49,8 @@ const motion = { mode: 'rest', offX: 0, offY: 0, x: 0, vx: 0, y: 0, vy: 0, last:
 // 画面の左右の端にドラッグして離すと、端から上半身をのぞかせる (のぞき見)。数値は身長(ピクセル)に対する割合
 const PEEK_ZONE = 0.2; // 足元がこれより端に近い所で離すと、のぞき見になる
 const PEEK_FEET_OUT = 0.22; // のぞいている間、足元を画面の外へ出す量 (体を傾けるので、腰から上が画面に入る)
-const PEEK_HIDE = 0.5; // 引っ込む時に、さらに外へ下がる量
+const PEEK_HIDE = 0.3; // 引っ込む時に、さらに外へ下がる量。ウィンドウ全体を画面の外へ出さない量にする
+// (ウィンドウが完全に画面の外へ出ると、Windows では戻ってきても描画が再開されず、消えたままになることがある)
 const PEEK_BOTTOM_SHOW = 0.13; // 下の端から出す量 (頭のてっぺんから目の下まで)
 const PEEK_TOP_SHOW = 0.42; // 上の端から逆さにぶら下がって出す量 (頭から胸まで)
 let peek = null; // { name: 'left'|'right'|'top'|'bottom', side: -1 | 1 | 0, edge: 端の位置, x か y, out: 0(のぞいている)〜1(隠れている), target, until }
@@ -232,7 +233,7 @@ function startPeek(found, b) {
   const y = Math.max(d.y - b.height * 0.1, Math.min(b.y, d.y + d.height - b.height));
   // 上下の端の時は、横の位置を離した所のままにする (画面からはみ出さない範囲で)
   const x = Math.max(d.x - b.width * 0.25, Math.min(b.x, d.x + d.width - b.width * 0.75));
-  peek = { name: found.name, side: found.side, edge: found.edge, x, y, out: 1, target: 0, until: Date.now() + (process.env.MATE_TEST_PEEK_DUCK ? 6000 : 9000 + Math.random() * 7000) };
+  peek = { name: found.name, side: found.side, edge: found.edge, x, y, out: 0.5, target: 0, until: Date.now() + (process.env.MATE_TEST_PEEK_DUCK ? 6000 : 9000 + Math.random() * 7000) };
   motion.mode = 'peek';
   motion.platform = null;
   motion.last = Date.now();
@@ -271,7 +272,9 @@ function stepPeek(b, dt, cursor) {
     mateWin.setPosition(px(peek.x), px(peek.edge + show - h));
   } else {
     const off = h * (PEEK_FEET_OUT + PEEK_HIDE * peek.out);
-    const feetX = peek.edge + peek.side * off;
+    // 念のため、ウィンドウが必ず画面に 24px 以上かかるようにする
+    const maxOff = b.width / 2 - 24;
+    const feetX = peek.edge + peek.side * Math.min(off, maxOff);
     mateWin.setPosition(px(feetX - b.width / 2), px(peek.y));
   }
   if (process.env.MATE_TEST_PEEK_DUCK && Math.random() < 0.05) log(`[peek] out=${peek.out.toFixed(2)} target=${peek.target} x=${mateWin.getPosition()[0]}`); // 開発用
