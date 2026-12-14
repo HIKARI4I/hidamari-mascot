@@ -102,6 +102,7 @@ let dizzy = 0; // 目を回している残り秒数
 const rub = { face: 0, belly: 0, chest: 0, hand: 0, leg: 0 }; // 場所ごとの、なでられ続けている秒数
 const rubCool = { chest: 0, leg: 0 };
 const reactFace = { name: null, weight: 0, until: 0 }; // さわられた時などに、しばらく出す表情
+let testDrop = false; // 開発用: つかんだ後、少しして離す
 let testMouse = null; // 開発用: カーソルがウィンドウのこの位置 (m) にあることにする
 const PEEK_TILT = 0.36; // のぞく時に体を画面の内側へ倒す角度
 let hopY = 0;
@@ -186,7 +187,26 @@ function layout() {
 }
 
 // つかんでいない時の基準位置 = ウィンドウ下端の中央に足元
+// つかんでいた手を離した時: 軸を腰に移して、そこから元の立ち位置へ戻す。
+// (つかんだ点を軸にしたままだと、離した後に体を傾けたり逆さから戻したりする時に、体がウィンドウの外へ振り出される)
+let returning = false;
+function dropGrab() {
+  const rot = tilt + Math.PI * flip;
+  const cos = Math.cos(rot);
+  const sin = Math.sin(rot);
+  const hx = rig.position.x + (0 * cos - hipsHeight * sin);
+  const hy = rig.position.y - hopY - flipTop * (camera.top - 0.02) + (0 * sin + hipsHeight * cos);
+  grab.x = 0;
+  grab.y = hipsHeight;
+  grab.px = hx;
+  grab.py = hy;
+  pin.x = 0;
+  pin.y = 0;
+  returning = true;
+}
+
 function releaseGrab() {
+  returning = false;
   grab.x = 0;
   grab.y = 0;
   grab.px = camera.right / 2;
@@ -710,6 +730,12 @@ function updateBody(dt) {
     grab.px = cur.x;
     grab.py = cur.y;
   }
+  if (returning && !dragging) {
+    // 離した後: 腰を、立っている時の位置へ戻していく
+    grab.px = approach(grab.px, camera.right / 2, 9, dt);
+    grab.py = approach(grab.py, hipsHeight, 9, dt);
+    if (Math.abs(grab.px - camera.right / 2) < 0.002 && Math.abs(grab.py - hipsHeight) < 0.002 && flip < 0.01) releaseGrab();
+  }
   const hang = grab.y > modelHeight / 2 || flip > 0.5 ? -1 : 1;
   // のぞき見の間は、足元を軸に体を画面の内側へ倒す (左端なら右へ = 負の向き)。ぶら下がっている間は、ゆっくり揺れる
   const restTilt = topHang ? Math.sin(time * 1.3) * 0.07 : peeking * PEEK_TILT;
@@ -1123,6 +1149,7 @@ mate.onPeek(({ side, edge }) => {
   peeking = side;
   peekEdge = edge ?? (side < 0 ? 'left' : side > 0 ? 'right' : null);
   if (peekEdge) {
+    releaseGrab(); // のぞき見は足元が軸。ウィンドウの位置は「足元がウィンドウの下の中央」の前提で決めている
     if (demo) stopDemo();
     falling = false;
     setBehavior('idle', 999);
@@ -1132,8 +1159,15 @@ mate.onPeek(({ side, edge }) => {
 });
 // 開発用: つかまれた時・なでられた時の見た目を、実際の操作なしで出す
 mate.onTestGrab((what) => {
+  if (what === 'prepeek') {
+    // 頭をつかんで離した直後の状態をまねる (この後のぞき見が始まる)
+    grab.x = 0.02; grab.y = 1.42; grab.px = camera.right / 2 + 0.02; grab.py = 1.42;
+    dropGrab();
+    return;
+  }
   setTimeout(() => {
     setBehavior('idle', 999); // 起動時のおじぎを止める
+    if (what.endsWith('+drop')) { testDrop = true; what = what.slice(0, -5); }
     if (/^(arm|leg)[LR]$/.test(what)) {
       const name = { armL: 'leftHand', armR: 'rightHand', legL: 'leftFoot', legR: 'rightFoot' }[what];
       const at = bone(name).getWorldPosition(new THREE.Vector3());
@@ -1142,6 +1176,7 @@ mate.onTestGrab((what) => {
       testMouse = { x: camera.right / 2, y: what.startsWith('leg') ? camera.top - (grab.y + 0.12) - 14 / ppm : camera.top * 0.87 };
       grabPart = what;
       dragging = true;
+      setTimeout(() => { if (testDrop) { dragging = false; dropGrab(); } }, 3500);
     } else if (what === 'dizzy') {
       dizzy = 999;
     } else {
@@ -1226,6 +1261,7 @@ window.addEventListener('mouseup', (e) => {
   }
   if (e.button !== 0 || !dragging) return;
   dragging = false;
+  dropGrab();
   const moved = Math.hypot(window.screenX - dragFrom.x, window.screenY - dragFrom.y) > 5;
   mate.dragEnd();
   if (!moved) {
